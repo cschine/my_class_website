@@ -99,6 +99,8 @@ website:
           - text: "Continued Investigation"
             href: courses/STAT118/final_project/ready/Step4_continued_analysis_in_class_notes.qmd
 
+          - text: "Continued Investigation (continued)"
+            href: courses/STAT118/final_project/ready/Squirrel_analysis_continued_final_figs.qmd
 
 format:
   html:

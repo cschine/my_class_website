@@ -1,0 +1,582 @@
+---
+title: "STAT 118: Turning an Analysis into a Story"
+format:
+  html:
+    toc: true
+    code-fold: true
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+---
+
+
+# Today's Goals
+
+
+
+
+## The state of the squirrels
+
+Once again we return to the Central Park squirrels. I will remind you of the analysis so far and then update you on what I've done since last time. 
+
+```{r warning=FALSE, message=FALSE}
+library(sf)
+library(tidyverse)
+library(leaflet)
+library(plotly)
+library(ggthemes)
+library(patchwork)
+library(janitor)
+library(viridis)
+library(RColorBrewer)
+
+
+filename <- "/Users/caseysmith/Dropbox/!Middlebury/Teaching/my_class_website/courses/STAT118/data/squirrels_environment.gpkg"
+
+squirrels_lc_in <- st_read(filename)
+```
+
+```{r}
+# clean up column names
+squirrels_lc_in <- squirrels_lc_in |>
+  clean_names()
+```
+
+
+
+### Figure 1: Squirrel Interactive Map
+
+```{r}
+squirrel_map <- squirrels_lc_in |>
+  st_transform(crs = 4326)
+# Color palettes
+road_pal <- colorNumeric(palette = "viridis", 
+                         domain = squirrel_map$dist_roads_m)
+tree_pal <- colorNumeric(palette = "Greens", 
+                         domain = squirrel_map$tree_cover_15m)
+
+leaflet(squirrel_map) |>
+  addTiles(group = "OpenStreetMap") |>
+  addProviderTiles("Esri.WorldImagery", group = "Satellite") |>
+  addProviderTiles("Esri.WorldTopoMap", group = "Topographic") |>
+  
+  addCircleMarkers(radius = 3,
+                   color = "magenta",
+                   fillOpacity = 0.7,
+                   stroke = FALSE,
+                   popup = ~paste0(
+                     "<b>Fur color:</b> ", primary_fur_color,
+                     "<br><b>Running:</b> ", running,
+                     "<br><b>Foraging:</b> ", foraging),
+                   group="Basic Info") |>
+
+  # Road proximity
+  addCircleMarkers(color = ~road_pal(dist_roads_m),
+                   radius = 3,
+                   stroke = FALSE,
+                   fillOpacity = 0.8,
+                   group = "Road proximity") |>
+
+  # Tree cover
+  addCircleMarkers(color = ~tree_pal(tree_cover_15m),
+                   radius = 3,
+                   stroke = FALSE,
+                   fillOpacity = 0.8,
+                   group = "Tree cover") |>
+
+  addLayersControl(baseGroups = c("OpenStreetMap", "Satellite", "Topographic"),
+                   overlayGroups = c("Basic Info","Tree cover", "Road proximity"),
+                   options = layersControlOptions(collapsed = FALSE)) |>
+
+  hideGroup("Tree cover") |>
+  hideGroup("Road proximity") |>
+
+  setView(lng = -73.9654, lat = 40.7829, zoom = 13) |>
+  addControl(html = "<strong>Figure 1: Squirrel Locations in Central Park</strong>",
+             position = "bottomleft") #adding a title
+
+```
+
+To examine the distribution of squirrels across Central Park, I mapped the position of each squirrel observed in the park (Fig. 1). Squirrels are widely distributed across Central Park with the exception of large open fields where they are rarely observed. If you toggle to the tree cover option on the map you can see the distribution of tree cover within 15 meters of each squirrel across that park at the locations where each squirrel was observed. This shows us the patchiness of tree cover across the park. Some places have dense trees, while others show smaller patches of trees. If you toggle to road proximity you can see the distance of each squirrel to the nearest road which helps to highlight regions of the park that where squirrels are furthest from roads, which show up as yellow. 
+
+
+### Figure 2: Frequency of Observed Squirrel Behaviors
+
+```{r}
+
+plot1 <- squirrels_lc_in |>
+  st_drop_geometry() |>
+  select(running, chasing, climbing, eating, foraging) |>
+  pivot_longer(everything(),
+               names_to = "behavior",
+               values_to = "observed") |>
+  mutate(behavior = snakecase::to_title_case(behavior)) |> # Fixed my axis labels to look nicer
+  group_by(behavior) |> # want to due calc within each behavior
+  summarize(pct = mean(observed, na.rm = TRUE)) |> #calculate % squirrels showing behavior
+  ggplot(aes(x = reorder(behavior, pct), y = pct)) +
+  geom_col(fill = "#8FA9B5") + # the behavior is binary so bars are my only option really
+  coord_flip() + # swap the location of the x and y, just being fancy, you can just swap them in aes()
+  scale_y_continuous(labels = scales::label_percent()) + # use the scales package for pretty labels
+  labs(x = NULL,
+       y = "Percentage of Squirrels",
+       title = "Activity") +
+  theme_tufte()
+
+plot2 <- squirrels_lc_in |>
+  st_drop_geometry() |>
+  select(kuks, quaas, tail_flags, tail_twitches, 
+         approaches, indifferent, runs_from) |>
+  pivot_longer(everything(),
+               names_to = "behavior",
+               values_to = "observed") |>
+  mutate(behavior = snakecase::to_title_case(behavior)) |>
+  group_by(behavior) |>
+  summarize(pct = mean(observed, na.rm = TRUE)) |>
+  ggplot(aes(x = reorder(behavior, pct), y = pct)) +
+  geom_col(fill = "#8FA9B5") +
+  coord_flip() +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(x = NULL,
+       y = "Percentage of Squirrels",
+       title = "Social Behavior") +
+  theme_tufte()
+
+
+# Combine into one figure
+(plot1 | plot2) +
+  plot_annotation(title = "Figure 2: Frequency of Observed Squirrel Behaviors",
+                  theme = theme_tufte())
+
+```
+
+
+Squirrel behavior is varied, however most squirrels are observed being indifferent and foraging, which is consistent with my own experience of squirrels (Fig. 2). Figure 2 separates behaviors into activities and social behaviors which allows us to examine the frequency of behaviors within a related suite of behaviors. 
+
+Much of the activity behaviors are self explanatory, however the social behaviors are less so. 
+
+- Kuk - A chirpy vocal communication used for a variety of reasons.
+- Quaa - An elongated vocal communication which can indicate the presence of a ground predator such as a dog.
+- Tail Flagging - Flagging is a whipping motion used to exaggerate squirrel's size and confuse rivals or predators. Looks as if the squirrel is scribbling with tail into the air.
+- Tail Twitch - Looks like a wave running through the tail, like a breakdancer doing the arm wave. Often used to communicate interest, curiosity.
+
+The Indifference, Runs from, and Approaches behaviors were all recorded in relation to a human. So, whether the squirrel approached a human, etc. Kuks and Quaas were the least observed of all the behaviors, and overall activities were more frequently observed than many of the social behaviors. 
+
+
+### Figures 3-5: Squirrel behavior in relationship to human infrastructure and vegetation cover in the park
+
+In order to examine how squirrels relate to their environment, statistics were calculated for each squirrel position from a high resolution map of New York City. For each squirrel I calculated the distance to the nearest road, the distance to the nearest building, and the tree cover within a 15 meter radius. 
+
+```{r fig.height=6}
+library(ggridges)
+
+squirrels_all <- squirrels_lc_in |>
+  st_drop_geometry() |>
+  select(dist_roads_m) |>
+  drop_na()
+
+# calculate the density distribution of squirrels to roads across the whole dataset
+# I'm doing it like this so that I can plot this line and see where the 
+# density distribution of behaviors differs from this background distribution
+bw <- bw.nrd0(squirrels_all$dist_roads_m)
+
+density_plot1 <- squirrels_lc_in |>
+  st_drop_geometry() |>
+  select(dist_roads_m, running, chasing, climbing, eating, foraging) |>
+  pivot_longer(cols = -dist_roads_m,
+               names_to = "behavior",
+               values_to = "observed") |>
+  filter(observed == TRUE) |>
+  mutate(behavior = str_to_title(behavior)) |>
+  ggplot(aes(x = dist_roads_m)) +
+  geom_density(aes(fill = behavior, color=behavior), alpha = 0.7, bw = bw) +
+  geom_density(data = squirrels_all, 
+               color = "black",
+               linetype = "dashed", 
+               linewidth = 0.5, 
+               bw = bw) +
+  facet_wrap(~behavior, ncol = 1) +
+  labs(x = "Distance to nearest road (m)",
+       y = "Density",
+       title = "Activity") +
+  theme_tufte() +
+  theme(legend.position = "none")
+
+density_plot2 <- squirrels_lc_in |>
+  st_drop_geometry() |>
+  select(dist_roads_m, kuks, quaas, indifferent, tail_flags,
+         tail_twitches, runs_from, approaches) |>
+  pivot_longer(cols = -dist_roads_m,
+               names_to = "behavior",
+               values_to = "observed") |>
+  filter(observed == TRUE) |>
+  mutate(behavior = behavior |> str_replace_all("_", " ") |> str_to_title()) |>
+  ggplot(aes(x = dist_roads_m)) +
+  geom_density(aes(fill = behavior, color=behavior), alpha = 0.7, bw = bw) +
+  geom_density(data = squirrels_all, 
+               color = "black",
+               linetype = "dashed",
+               linewidth = 0.5,
+               bw = bw) +
+  facet_wrap(~behavior, ncol = 1) +
+  labs(x = "Distance to nearest road (m)", 
+       y = "Density",
+       title = "Social Behavior") +
+  theme_tufte() +
+  theme(legend.position = "none")
+
+(density_plot1 | density_plot2) +
+  plot_annotation(title = "Figure 3. Distribution of Squirrel Behaviors by Distance to Roads",
+                  theme = theme_tufte())
+```
+
+```{r fig.height=6}
+
+squirrels_all <- squirrels_lc_in |>
+  st_drop_geometry() |>
+  select(dist_buildings_m) |>
+  drop_na()
+
+# calculate the density distribution of squirrels to roads across the whole dataset
+# I'm doing it like this so that I can plot this line and see where the 
+# density distribution of behaviors differs from this background distribution
+bw <- bw.nrd0(squirrels_all$dist_buildings_m)
+
+density_plot1 <- squirrels_lc_in |>
+  st_drop_geometry() |>
+  select(dist_buildings_m, running, chasing, climbing, eating, foraging) |>
+  pivot_longer(cols = -dist_buildings_m,
+               names_to = "behavior",
+               values_to = "observed") |>
+  filter(observed == TRUE) |>
+  mutate(behavior = str_to_title(behavior)) |>
+  ggplot(aes(x = dist_buildings_m)) +
+  geom_density(aes(fill = behavior, color=behavior), alpha = 0.7, bw = bw) +
+  geom_density(data = squirrels_all, 
+               color = "black",
+               linetype = "dashed", 
+               linewidth = 0.5, 
+               bw = bw) +
+  facet_wrap(~behavior, ncol = 1) +
+  labs(x = "Distance to nearest building (m)",
+       y = "Density",
+       title = "Activity") +
+  theme_tufte() +
+  theme(legend.position = "none")
+
+density_plot2 <- squirrels_lc_in |>
+  st_drop_geometry() |>
+  select(dist_buildings_m, kuks, quaas, indifferent, tail_flags,
+         tail_twitches, runs_from, approaches) |>
+  pivot_longer(cols = -dist_buildings_m,
+               names_to = "behavior",
+               values_to = "observed") |>
+  filter(observed == TRUE) |>
+  mutate(behavior = behavior |> str_replace_all("_", " ") |> str_to_title()) |>
+  ggplot(aes(x = dist_buildings_m)) +
+  geom_density(aes(fill = behavior, color=behavior), alpha = 0.7, bw = bw) +
+  geom_density(data = squirrels_all, 
+               color = "black",
+               linetype = "dashed",
+               linewidth = 0.5,
+               bw = bw) +
+  facet_wrap(~behavior, ncol = 1) +
+  labs(x = "Distance to nearest building (m)", 
+       y = "Density",
+       title = "Social Behavior") +
+  theme_tufte() +
+  theme(legend.position = "none")
+
+(density_plot1 | density_plot2) +
+  plot_annotation(title = "Figure 4. Distribution of Squirrel Behaviors by Distance to Buildings",
+                  theme = theme_tufte())
+```
+
+```{r fig.height=6}
+
+squirrels_all <- squirrels_lc_in |>
+  st_drop_geometry() |>
+  select(tree_cover_15m) |>
+  drop_na()
+
+# calculate the density distribution of squirrels to roads across the whole dataset
+# I'm doing it like this so that I can plot this line and see where the 
+# density distribution of behaviors differs from this background distribution
+bw <- bw.nrd0(squirrels_all$tree_cover_15m)
+
+density_plot1 <- squirrels_lc_in |>
+  st_drop_geometry() |>
+  select(tree_cover_15m, running, chasing, climbing, eating, foraging) |>
+  pivot_longer(cols = -tree_cover_15m,
+               names_to = "behavior",
+               values_to = "observed") |>
+  filter(observed == TRUE) |>
+  mutate(behavior = str_to_title(behavior)) |>
+  ggplot(aes(x = tree_cover_15m)) +
+  geom_density(aes(fill = behavior, color=behavior), alpha = 0.7, bw = bw) +
+  geom_density(data = squirrels_all, 
+               color = "black",
+               linetype = "dashed", 
+               linewidth = 0.5, 
+               bw = bw) +
+  facet_wrap(~behavior, ncol = 1) +
+  labs(x = "Tree Cover within 15 meters",
+       y = "Density",
+       title = "Activity") +
+  theme_tufte() +
+  theme(legend.position = "none")
+
+density_plot2 <- squirrels_lc_in |>
+  st_drop_geometry() |>
+  select(tree_cover_15m, kuks, quaas, indifferent, tail_flags,
+         tail_twitches, runs_from, approaches) |>
+  pivot_longer(cols = -tree_cover_15m,
+               names_to = "behavior",
+               values_to = "observed") |>
+  filter(observed == TRUE) |>
+  mutate(behavior = behavior |> str_replace_all("_", " ") |> str_to_title()) |>
+  ggplot(aes(x = tree_cover_15m)) +
+  geom_density(aes(fill = behavior, color=behavior), alpha = 0.7, bw = bw) +
+  geom_density(data = squirrels_all, 
+               color = "black",
+               linetype = "dashed",
+               linewidth = 0.5,
+               bw = bw) +
+  facet_wrap(~behavior, ncol = 1) +
+  labs(x = "Tree Cover within 15 meters", 
+       y = "Density",
+       title = "Social Behavior") +
+  theme_tufte() +
+  theme(legend.position = "none")
+
+(density_plot1 | density_plot2) +
+  plot_annotation(title = "Figure 5. Distribution of Squirrel Behaviors by Density of Tree Cover",
+                  theme = theme_tufte())
+```
+
+To examine how squirrel behavior changes in relation to where a squirrel is in the park relative to roads, buildings, and tree cover, I examined the density distribution of each squirrel observed exhibiting a behavior along the gradient of road proximity, building proximity, and tree cover (Fig. 3-5). These figures also show the overall density distribution of all observed squirrels relative to roads, buildings and trees as a dashed line, allowing us to see where the distribution of squirrels exhibiting a certain behavior diverges from the overall distribution. 
+
+The density of observed squirrels overall peaks around 25 m to the nearest road with a long tail extending to 250 m. The only behaviors that diverge from the overall squirrel distribution relative to roads are kuks and quaas, and perhaps tail flags if we are feeling optimistic. A similar pattern is observed for proximity to buildings. The overall density distribution of squirrels relative to buildings is not as sharp as for roads with a broad peak at approximately 100 m and a long tail extending to 300 m. Quaas are the only behavior that shows any substantial deviation from the overall distribution. 
+
+You get the idea.
+
+### Figure 6: Combination behavior frequency
+
+Given that I am not seeing many differences in behavior relative to road proximity, building proximity, or tree cover, my next move is to examine combinations of behaviors. 
+
+```{r fig.height=12}
+behaviors <- squirrels_lc_in |>
+  st_drop_geometry() |>
+  select(running, chasing, climbing, eating, foraging,
+         kuks, quaas, indifferent, tail_flags,
+         tail_twitches, runs_from, approaches) |>
+  drop_na() |>
+  as.matrix()
+
+joint <- crossprod(behaviors) / nrow(behaviors)
+
+fig1 <- joint |>
+  as.table() |>
+  as.data.frame() |>
+  mutate(across(c(Var1, Var2),
+                ~ str_to_title(str_replace_all(.x, "_", " "))),
+         across(c(Var1, Var2), ~ factor(.x))) |>
+  filter(as.integer(Var1) <= as.integer(Var2)) |>
+  ggplot(aes(x = Var1, y = Var2, fill = Freq)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = scales::percent(Freq, accuracy = 0.1)),
+            size = 3) +
+  scale_fill_gradient(low = "white",
+                      high = "#216E39",
+                      labels = scales::label_percent()) +
+  scale_y_discrete(limits = rev) +
+  coord_equal() +
+  labs(x = NULL,
+       y = NULL,
+       fill = NULL,
+       title = "Joint Frequency") +
+  theme_tufte() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  theme(legend.position="right")
+
+expected <- outer(colMeans(behaviors),
+                  colMeans(behaviors))
+
+anomaly <- joint - expected
+
+diag(anomaly) <- NA
+
+fig2 <- anomaly |>
+  as.table() |>
+  as.data.frame() |>
+  mutate(across(c(Var1, Var2),
+                ~ str_to_title(str_replace_all(.x, "_", " "))),
+         across(c(Var1, Var2), ~ factor(.x))) |>
+  filter(as.integer(Var1) < as.integer(Var2)) |>
+  ggplot(aes(x = Var1, y = Var2, fill = Freq)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = scales::percent(Freq, accuracy = 0.1)),
+            size = 3,
+            na.rm = TRUE) +
+  scale_fill_gradient2(low = "#456D9B",
+                       mid = "white",
+                       high = "#216E39",
+                       midpoint = 0,
+                       labels = scales::label_percent(),
+                       na.value = "grey90") +
+  scale_x_discrete(drop = FALSE) +
+  scale_y_discrete(limits = rev, drop = FALSE) +
+  coord_equal() +
+  labs(x = NULL,
+       y = NULL,
+       fill = NULL,
+       title = "Observed - Expected") +
+  theme_tufte() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  theme(legend.position="right")
+
+(fig1 / fig2) +
+  plot_annotation(title = "Figure 6. Cooccurrence of Squirrel Behaviors",
+                  theme = theme_tufte())
+```
+
+
+### Figure 7: Squirrel behavior relative to squirrel density
+
+Next step. If squirrels are not displaying different behaviors based on proximity to human infrastructure or vegetation cover, maybe they are doing so in response to other squirrels. 
+
+In the squirrel dataset each squirrel observation is geocoded and assigned to a specific square hectare in the park which has been divided into 339 individual grid cells across the park, each a single hectare in size. By counting the number of squirrels in each hectare we are able to calculate the density of the squirrel observations in that hectare. In order for this to work we must assume equal sampling effort across the park. I will worry about whether this is a reasonable assumption if I actually get a positive result. 
+
+```{r}
+
+squirrels_hectare <- squirrels_lc_in |>
+  st_drop_geometry() |>
+  group_by(hectare) |>
+  summarize(
+    density = n(),
+    mean_road_dist = mean(dist_roads_m, na.rm = TRUE),
+    mean_tree_cover = mean(tree_cover_15m, na.rm = TRUE),
+    mean_building_dist = mean(dist_buildings_m, na.rm = TRUE),
+    across(c(running, chasing, climbing, eating, foraging,
+             kuks, quaas, indifferent, tail_flags,
+             tail_twitches, runs_from, approaches),
+           ~ mean(.x, na.rm = TRUE),
+           .names = "prop_{.col}"),
+    .groups = "drop")
+  
+squirrels_hectare |>
+  pivot_longer(cols = c(mean_road_dist, 
+                        mean_building_dist, 
+                        mean_tree_cover),
+               names_to = "environment",
+               values_to = "value") |>
+  ggplot(aes(x = value, y = density)) +
+  geom_point(alpha = 0.7) +
+  geom_smooth(method = "loess", se = FALSE) +
+  facet_wrap(~environment, scales = "free_x", ncol=1) +
+  labs(x = NULL, y = "Figure 7. Squirrel observations per hectare") +
+  theme_tufte()
+
+```
+
+I am examining the distribution again because I have recalculated everything. Now I am looking at the density of squirrels in a hectare and the average proximity to roads and buildings and the average tree cover across each squirrel position in the hectare. This is an imperfect analysis but, again, I will worry about this if I eever get a positive result. 
+
+### Figure 8. Squirrel behavior and squirrel density and road proximity and building proximity and tree cover within each hectare grid
+
+```{r fig.height=14}
+squirrels_hectare |>
+  pivot_longer(cols = starts_with("prop_"),
+               names_to = "behavior",
+               values_to = "proportion") |>
+  pivot_longer(cols = c(mean_road_dist, mean_building_dist, mean_tree_cover),
+               names_to = "environment",
+               values_to = "value") |>
+  mutate(behavior = behavior |>
+           str_remove("prop_") |>
+           str_replace_all("_", " ") |>
+           str_to_title(),
+    environment = recode(environment,
+                         mean_road_dist = "Distance to roads",
+                         mean_building_dist = "Distance to buildings",
+                         mean_tree_cover = "Tree cover")) |>
+  ggplot(aes(x = value, y = proportion)) +
+  geom_point(aes(color = density), alpha = 0.7, size = 1.5) +
+  geom_smooth(method = "loess", se = FALSE, color = "black") +
+  scale_color_viridis_c() +
+  scale_y_continuous(labels = scales::label_percent()) +
+  facet_grid(behavior ~ environment, scales = "free_x") +
+  labs(x = NULL,
+       y = "Percentage exhibiting behavior",
+       color = "Squirrel count") +
+  theme_tufte() +
+  theme(legend.position="bottom")
+```
+
+I'm not even sure what I'm looking at now. I'm just trying to catch the corner of something. Anything. 
+
+
+```{r}
+#| fig-height: 10
+
+squirrels_hectare |>
+  pivot_longer(cols = starts_with("prop_"),
+               names_to = "behavior",
+               values_to = "proportion") |>
+  pivot_longer(cols = c(mean_road_dist, 
+                        mean_building_dist, 
+                        mean_tree_cover),
+               names_to = "environment",
+               values_to = "value") |>
+  mutate(behavior = behavior |>
+           str_remove("prop_") |>
+           str_replace_all("_", " ") |>
+           str_to_title(),
+         environment = recode(
+           environment,
+           mean_road_dist = "Distance to roads",
+           mean_building_dist = "Distance to buildings",
+           mean_tree_cover = "Tree cover")) |>
+  ggplot(aes(x = value, y = density, z = proportion)) +
+  stat_summary_2d(fun = mean, bins = 8) +
+  scale_fill_viridis_c() +
+  facet_grid(behavior ~ environment, scales = "free_x") +
+  labs(x = NULL,
+       y = "Squirrel observations per hectare",
+       fill = "Percentage exhibiting behavior") +
+  theme_tufte() +
+  theme(legend.position = "bottom")
+```
+
+Eh? I think I may be starting to see something? 
+
+```{r}
+squirrels_hectare |>
+  pivot_longer(cols = c(mean_road_dist,
+                        mean_building_dist,
+                        mean_tree_cover),
+               names_to = "environment",
+               values_to = "value") |>
+  mutate(environment = recode(
+    environment,
+    mean_road_dist = "Distance to roads",
+    mean_building_dist = "Distance to buildings",
+    mean_tree_cover = "Tree cover"
+  )) |>
+  ggplot(aes(x = value, y = density, z = density)) +
+  stat_summary_2d(fun = sum, bins = 8) +
+  scale_fill_gradient(low = "#F0F4F8",
+                      high = "#174A7E",
+                      labels = scales::label_comma()) +
+  facet_wrap(~environment, scales = "free_x", ncol = 1) +
+  labs(x = NULL,
+       y = "Squirrel observations per hectare",
+       fill = "Total squirrel observations") +
+  theme_tufte() +
+  theme(legend.position = "bottom")
+```
+
+
+## Discussion
+
+So far my takeaway is that squirrels do not give a fuck. They do what they do where they want and do not change their behavior in any way in relationship to human infrastructure and manipulation of the environment. 
+

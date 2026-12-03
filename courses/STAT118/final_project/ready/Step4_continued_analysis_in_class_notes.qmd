@@ -83,11 +83,13 @@ Creating a basic interactive map:
 # use leaflet and then addTiles and then setView
 # addTiles defaults to using Open Street Map tiles
 
+leaflet() |>
+  addTiles() |>
+  setView(lng = -73.9654, lat = 40.7829, zoom = 13)
+
 
 
 # change the view lat/lng
-
-
 
 ```
 
@@ -100,7 +102,9 @@ Change the tiles using the `addProviderTiles()` function instead of just `addTil
 # Stadia.StamenWatercolor
 # Esri.WorldTopoMap
 
-
+leaflet() |>
+  addProviderTiles(provider="Stadia.StamenWatercolor") |>
+  setView(lng = -73.9654, lat = 40.7829, zoom = 13)
 
 ```
 
@@ -114,6 +118,12 @@ squirrels_map <- st_transform(squirrels_lc_in, 4326)
 # set radius to 3
 # set color
 # set fillOpacity
+
+leaflet(squirrels_map) |>
+  addProviderTiles(provider="Stadia.StamenWatercolor") |>
+  addCircleMarkers(radius=3, color="magenta", 
+                   fillOpacity=0.2, stroke=FALSE) |>
+  setView(lng = -73.9654, lat = 40.7829, zoom = 13)
 
 ```
 
@@ -222,6 +232,7 @@ What does this map help us investigate?
 
 ```{r}
 library(plotly)
+library(ggthemes)
 ```
 
 Let's start this with a point plot. 
@@ -229,12 +240,25 @@ Let's start this with a point plot.
 ```{r}
 # point plot
 
+plot <- squirrels_lc_in |>
+  ggplot(aes(x=dist_roads_m, y=tree_cover_15m, color=factor(primary_fur_color))) +
+  geom_point(alpha=0.4) +
+  theme_tufte()
+
+ggplotly(plot)
+
 ```
 
-And now use plotly to make it interactive.
+
 
 ```{r}
-# Convert the ggplot using ggplotly()
+
+plot <- squirrels_lc_in |>
+  ggplot(aes(x=factor(primary_fur_color), y=tree_cover_15m)) +
+  geom_boxplot() +
+  theme_tufte()
+
+ggplotly(plot)
 
 
 ```
