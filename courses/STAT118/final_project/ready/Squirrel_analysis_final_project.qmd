@@ -1,0 +1,410 @@
+---
+title: "State of the Squirrels: A Study in Indifference"
+author: "Casey Schine"
+bibliography: references.bib
+format:
+  html:
+    toc: true
+    code-overflow: wrap
+    code-fold: true
+    embed-resources: true
+execute: 
+  warning: false
+  message: false
+editor_options: 
+  chunk_output_type: console
+---
+
+
+```{r}
+#LOAD PACKAGES
+library(tidyverse)
+library(terra)
+library(tidyterra)
+library(ggthemes)
+library(sf)
+library(patchwork)
+library(janitor)
+library(viridis)
+library(RColorBrewer)
+library(leaflet)
+library(plotly)
+library(ggh4x)
+```
+
+# Introduction
+
+The eastern gray squirrel (*Sciurus carolinensis*) is one of the most ubiquitous mammals in the eastern United States. While native to woodland environments, eastern gray squirrels have successfully colonized even some of the most heavily developed areas of the United States. In fact, squirrel population densities can be higher in urban environments than in their native woodland habitats. A recent study of eastern gray squirrels across a range of urban habitats in St. Louis, Missouri, found that squirrel abundance was actually positively associated with the extent of human development and negatively associated with tree canopy cover [@engel2020].  Other studies have documented differences in foraging behavior and responses to humans between urban and rural squirrel populations [@bowers1996; @bateman2014].
+
+The success of squirrels in these dramatically altered environments raises ecological questions about the relationship between squirrel behavior and their physical surroundings. Do squirrels preferentially occupy areas that resemble their native woodland habitat, or do they favor certain features of the built environment? Does their behavior vary with proximity to human infrastructure? In this project, I examine how the distribution and behavior of squirrels within Central Park in New York City vary in relation to natural and human-built features.
+
+Central Park is an interesting place to explore these questions because of the diversity of environments within the park. Despite its location in one of the most densely developed cities in the United States, the park contains extensive wooded areas, open lawns, and bodies of water, interspersed with roads, buildings, and other human infrastructure.
+
+In October 2018, a group of over 300 volunteers conducted a census of squirrels throughout Central Park [@squirrel_census]. The park was divided into one-hectare survey areas, each of which was surveyed once in the morning and once in the afternoon. The resulting dataset, the Central Park Squirrel Census, contains 3,023 squirrel sightings and includes the geographic location of each sighting, several physical characteristics of the squirrel, and the presence or absence of a suite of behaviors (@tbl-behaviors). Note that each observation represents a sighting rather than a unique squirrel, as individual squirrels may have been observed more than once.
+
+<style>
+#tbl-behaviors table {
+  font-size: 0.75em;
+}
+
+#tbl-behaviors td,
+#tbl-behaviors th {
+  padding: 3px 8px;
+}
+
+#tbl-behaviors tbody tr:nth-child(1) td,
+#tbl-behaviors tbody tr:nth-child(6) td,
+#tbl-behaviors tbody tr:nth-child(9) td,
+#tbl-behaviors tbody tr:nth-child(11) td {
+  border-top: 2px solid #999;
+}
+</style>
+
+| Category | Behavior | Description |
+|:--|:--|:-----|
+| Physical activity | Running | Running |
+| | Chasing | Chasing another squirrel |
+| | Climbing | Climbing a tree or other feature |
+| | Eating | Consuming food |
+| | Foraging | Searching for food |
+| Vocal communication | Kuks | Short, chirpy vocalizations |
+| | Quaas | Elongated calls; may indicate ground predators |
+| | Moans | High-pitched calls; may indicate aerial predators |
+| Tail movement | Tail flags | Whipping motion used to deter rivals or predators |
+| | Tail twitches | Wave-like motion indicating interest or curiosity |
+| Human interaction | Approaches | Approaching humans in search of food |
+| | Indifferent | Indifference to human presence |
+| | Runs from | Fleeing from humans |
+
+: Behaviors recorded during the 2018 Central Park Squirrel Census. Descriptions adapted from the Central Park Squirrel Census User Guide [@squirrel_census]. {#tbl-behaviors}
+
+While the Squirrel Census contains information about the location and behavior of squirrels, it contains little information about the environment in which each squirrel was observed. To examine squirrel behavior in relation to natural and human-built features, I use a high-resolution land cover dataset for New York City [@nyc_landcover]. This dataset was developed using airborne LiDAR measurements and aerial imagery and classifies the land surface at a spatial resolution of six inches (~15 cm) into eight categories: tree canopy, grass and shrubs, bare soil, water, buildings, roads, other impervious surfaces, and railroads (@fig-landcover).
+
+```{r lidar_spatial_fig}
+#| label: fig-landcover
+#| fig-cap: "Spatial distribution of land cover types within Central Park, New York City."
+
+landcover_park <- rast("/Users/caseysmith/Dropbox/!Middlebury/Teaching/my_class_website/courses/STAT118/data/NYC_layers/central_park_landcover.tif")
+
+# add vegetation classes back in
+levels(landcover_park) <- data.frame(
+  Value = 1:8,
+  Class = c("Tree Canopy","Grass\\Shrubs","Bare Soil","Water",
+            "Buildings","Roads","Other Impervious","Railroads"))
+
+ggplot() +
+  geom_spatraster(data = landcover_park) +
+  scale_fill_manual(values = c("Tree Canopy" = "#216E39",
+                               "Grass\\Shrubs" = "#A8D46F",
+                               "Bare Soil" = "#C8A77B",
+                               "Water" = "#69B9E8",
+                               "Buildings" = "#C45B55",
+                               "Roads" = "#555555",
+                               "Other Impervious" = "#D0D0D0",
+                               "Railroads" = "#222222"),
+                    name = "Land cover") +
+  scale_x_continuous(breaks = scales::breaks_pretty(n = 4)) +
+  coord_sf(expand=FALSE) + #gets rid of the margin around the outside of the plot
+  theme_tufte()
+```
+
+Using these two datasets, I identify the land cover type at the location of each squirrel sighting, calculate the distance of each sighting from the nearest road and building, and calculate the percentage of tree canopy cover within a 15-meter radius of each sighting. These variables are used to examine how both the abundance of squirrel sightings and the frequency of different squirrel behaviors vary across the park.
+
+# Results
+
+```{r read_squirrel_data}
+filename <- "/Users/caseysmith/Dropbox/!Middlebury/Teaching/my_class_website/courses/STAT118/data/squirrels_environment.gpkg"
+
+squirrels_lc_in <- st_read(filename, quiet=TRUE)
+
+squirrels_lc_in <- squirrels_lc_in |>
+  clean_names()
+```
+
+Squirrels in Central Park were seen engaging in a number of behaviors. The two most frequently observed behaviors were indifference and foraging at 48% and 47%, respectively (@fig-behaviorfreq), and the two least frequently observed behaviors were kuks and quaas at 3% and 1.5%, respectively. The remaining behaviors were observed in  5% to 25% squirrels. Moans were excluded from further analysis as they were observed very infrequently (less than 0.1% of squirrels).
+
+```{r behavior_freq}
+#| label: fig-behaviorfreq
+#| fig-cap: "Percent of squirrel observed exhibiting a particular behavior."
+
+plot1 <- squirrels_lc_in |>
+  st_drop_geometry() |>
+  select(running, chasing, climbing, eating, foraging) |>
+  pivot_longer(everything(),
+               names_to = "behavior",
+               values_to = "observed") |>
+  mutate(behavior = snakecase::to_title_case(behavior)) |> # Fixed my axis labels to look nicer
+  group_by(behavior) |> # want to due calc within each behavior
+  summarize(pct = mean(observed, na.rm = TRUE)) |> #calculate % squirrels showing behavior
+  ggplot(aes(x = reorder(behavior, pct), y = pct)) +
+  geom_col(fill = "#8FA9B5") + # the behavior is binary so bars are my only option really
+  coord_flip() + # swap the location of the x and y, just being fancy, you can just swap them in aes()
+  scale_y_continuous(labels = scales::label_percent(),
+                     limits=c(0,0.5)) + # use the scales package for pretty labels
+  labs(x = NULL,
+       y = "Percentage of Squirrels",
+       title = "Activity") +
+  theme_tufte()
+
+plot2 <- squirrels_lc_in |>
+  st_drop_geometry() |>
+  select(kuks, quaas, tail_flags, tail_twitches, 
+         approaches, indifferent, runs_from) |>
+  pivot_longer(everything(),
+               names_to = "behavior",
+               values_to = "observed") |>
+  mutate(behavior = snakecase::to_title_case(behavior)) |>
+  group_by(behavior) |>
+  summarize(pct = mean(observed, na.rm = TRUE)) |>
+  ggplot(aes(x = reorder(behavior, pct), y = pct)) +
+  geom_col(fill = "#8FA9B5") +
+  coord_flip() +
+  scale_y_continuous(labels = scales::label_percent(),
+                     limits = c(0,0.5)) +
+  labs(x = NULL,
+       y = "Percentage of Squirrels",
+       title = "Social Behavior") +
+  theme_tufte()
+
+# Combine into one figure
+plot1 | plot2
+plotly_plot1 <- ggplotly(plot1)
+plotly_plot2 <- ggplotly(plot2)
+
+```
+
+Squirrels are distributed fairly evenly throughout the park with an understandable absence of squirrels in bodies of water and large open fields (@fig-leaflet). To more closely examine the position of each squirrel relative to aspect of the built environment, I calculated the distance of each squirrel to the nearest road and the nearest building. To characterize the natural environment in the vicinity of each squirrel, I calculated the fraction of tree cover in a 15-meter radius around each squirrel. Both road proximity and tree cover are shown as optional point colors in @fig-leaflet.
+
+<style>
+.leaflet-control-layers label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 2px 0;
+}
+
+.leaflet-control-layers label > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.leaflet-control-layers-selector {
+  margin: 0 !important;
+  top: 0 !important;
+}
+</style>
+
+```{r leaflet_map}
+#| label: fig-leaflet
+#| fig-cap: "Map of squirrel position with a choice of basic information about the squirrel, distance to the nearest road, and fraction of tree cover within a 15-meter radius of the observed squirrel. Use the box in the upper righthand corner to change the squirrel point options and background map."
+
+squirrel_map <- squirrels_lc_in |>
+  st_transform(crs = 4326)
+
+road_pal <- colorNumeric(palette = "viridis", domain = squirrel_map$dist_roads_m)
+tree_pal <- colorNumeric(palette = "Greens", domain = squirrel_map$tree_cover_15m)
+
+leaflet(squirrel_map, width = "100%", height = 600) |>
+  addTiles(group = "OpenStreetMap") |>
+  addProviderTiles("Esri.WorldImagery", group = "Satellite") |>
+  addProviderTiles("Esri.WorldTopoMap", group = "Topographic") |>
+  
+  addCircleMarkers(radius = 3,
+                   color = "magenta",
+                   fillOpacity = 0.7,
+                   stroke = FALSE,
+                   popup = ~paste0(
+                     "<b>Fur color:</b> ", primary_fur_color,
+                     "<br><b>Running:</b> ", running,
+                     "<br><b>Foraging:</b> ", foraging),
+                   group="Basic Info") |>
+
+  # Road proximity
+  addCircleMarkers(color = ~road_pal(dist_roads_m),
+                   radius = 3,
+                   stroke = FALSE,
+                   fillOpacity = 0.8,
+                   group = "Road proximity") |>
+
+  # Tree cover
+  addCircleMarkers(color = ~tree_pal(tree_cover_15m),
+                   radius = 3,
+                   stroke = FALSE,
+                   fillOpacity = 0.8,
+                   group = "Tree cover") |>
+
+  addLayersControl(baseGroups = c("OpenStreetMap", 
+                                  "Satellite",
+                                  "Topographic"),
+                   overlayGroups = c("Basic Info",
+                                     "Tree cover", 
+                                     "Road proximity"),
+                   options = layersControlOptions(collapsed = FALSE)) |>
+
+  hideGroup("Tree cover") |>
+  hideGroup("Road proximity") |>
+
+  setView(lng = -73.9654, lat = 40.7829, zoom = 14)
+
+```
+
+To examine how squirrel behavior varies with the surrounding environment, the distributions of distance to roads, distance to buildings, and tree cover were calculated for squirrels exhibiting each behavior. These distributions were then compared to the corresponding distributions for all squirrel observations to determine whether particular behaviors were disproportionately observed under certain environmental conditions (@fig-density). This approach accounts for the underlying spatial distribution of squirrel observations, rather than attributing differences in behavior frequency to environmental preferences alone.
+
+```{r density_small_mult}
+#| label: fig-density
+#| fig-cap: "Density distribution of squirrels exhibiting a given behavior relative to roads, buildings, and tree cover. The overall distribution of squirrels (regardless of observed behavior) relative to these features is shown as a black dashed line."
+#| fig-height: 8
+
+
+squirrels_long <- squirrels_lc_in |>
+  st_drop_geometry() |>
+  select(dist_roads_m, dist_buildings_m, tree_cover_15m,
+         running, chasing, climbing, eating, foraging,
+         kuks, quaas, indifferent, tail_flags,
+         tail_twitches, runs_from, approaches) |>
+  pivot_longer(cols = c(dist_roads_m, 
+                        dist_buildings_m, 
+                        tree_cover_15m),
+               names_to = "environment",
+               values_to = "value") |>
+  mutate(environment = recode(environment,
+                              dist_roads_m = "Distance to roads",
+                              dist_buildings_m = "Distance to buildings",
+                              tree_cover_15m = "Tree cover")) |>
+  drop_na(value)
+
+background_density <- squirrels_long |>
+  group_by(environment) |>
+  reframe(bw = bw.nrd0(value),
+          x = density(value, bw = bw)$x,
+          y = density(value, bw = bw)$y)
+
+behavior_density <- squirrels_long |>
+  pivot_longer(cols = -c(environment, value),
+               names_to = "behavior",
+               values_to = "observed") |>
+  filter(observed == TRUE) |>
+  mutate(behavior = behavior |>
+           str_replace_all("_", " ") |>
+           str_to_title()) |>
+  left_join(background_density |>
+              distinct(environment, bw),
+            by = "environment") |>
+  group_by(environment, behavior) |>
+  reframe(x = density(value, bw = first(bw))$x,
+          y = density(value, bw = first(bw))$y)
+
+ggplot(behavior_density, aes(x = x, y = y)) +
+  geom_area(aes(fill = behavior), alpha = 0.7) +
+  geom_line(aes(color = behavior), linewidth = 0.5) +
+  geom_line(data = background_density,
+            color = "black",
+            linetype = "dashed",
+            linewidth = 0.5) +
+  scale_y_continuous(n.breaks = 3) +
+  facet_grid2(behavior ~ environment, scales = "free", independent="y") +
+  labs(x = NULL,
+       y = "Density",
+       title = "Distribution of Squirrel Behaviors Across Environmental Variables") +
+  theme_tufte() +
+  theme(legend.position = "none",
+        axis.text.y = element_blank(),
+        axis.ticks.y = element_blank(),
+        axis.title.y = element_blank())
+```
+
+The overall distribution of squirrels relative to roads, buildings, and tree cover can be seen in the black dashed line in @fig-density. Observed squirrels are primarily close to buildings and roads, with the density distribution of squirrels relative to roads showing a much sharper peak, and distance to buildings a much broader peak. Squirrel distribution relative to tree cover, not surprisingly, increases with increasing tree cover. 
+
+The distribution of squirrels exhibiting a given behavior across the gradient of road distance, building distance and tree cover tracks the overall distribution of squirrels relative to these features across almost all behaviors (@fig-density). The notable exception is kuks and quaas. Kuks were observed with a slightly higher frequency with intermediate tree cover and at an intermediate distance to roads and quaas were observed at a higher frequency with low tree cover, intermediate distance to roads, and intermediate distance to buildings. 
+
+In order to assess whether I could observe any change in squirrel behavior based on the presence of other squirrels, I calculated the squirrel density in each hectare of Central Park. I then examined the frequency of squirrel behaviors across this gradient of squirrels per hectare. Central Park, for the purpose of the Squirrel Census, was divided into a grid, with each grid cell measuring one hectare. Each squirrel position was then assigned to the grid cell in which the squirrel was observed. By counting the number of squirrels in each grid cell I was able to calculate the density of squirrels per hectare in a given grid cell. I then calculated the frequency of occurrence of each behavior in the grid cell. 
+
+```{r squirrel_density_density_plot}
+#| label: fig-sq_density
+#| fig-cap: "Density distribution of of squirrels observed per hectare."
+#| fig.height: 3
+
+squirrels_hectare <- squirrels_lc_in |>
+  st_drop_geometry() |>
+  group_by(hectare) |>
+  summarize(
+    density = n(),
+    mean_road_dist = mean(dist_roads_m, na.rm = TRUE),
+    mean_tree_cover = mean(tree_cover_15m, na.rm = TRUE),
+    mean_building_dist = mean(dist_buildings_m, na.rm = TRUE),
+    across(c(running, chasing, climbing, eating, foraging,
+             kuks, quaas, indifferent, tail_flags,
+             tail_twitches, runs_from, approaches),
+           ~ mean(.x, na.rm = TRUE),
+           .names = "prop_{.col}"),
+    .groups = "drop")
+
+squirrels_hectare |>
+  ggplot(aes(x=density)) +
+  geom_density(fill = "#8FA9B5") +
+  xlab("Squirrels observed per hectare") +
+  theme_tufte()
+```
+
+Squirrel density in a given hectare was mostly low, with median density at 8 squirrels observed per hectare (@fig-sq_density). However, 23 hectare grids cells were observed with a density of 20 squirrels or above. 
+
+```{r squirrel_density_boxplots}
+#| label: fig-boxplot
+#| fig-cap: "Percentage of squirrels observed exhibiting a specific behavior within a hectare grid cell relative to the density of squirrels in that grid cell."
+#| fig.height: 7
+squirrels_hectare |>
+  filter(density>2) |>
+  mutate(density_bin = cut_number(density, n = 4)) |>
+  pivot_longer(cols = starts_with("prop_"),
+               names_to = "behavior",
+               values_to = "proportion") |>
+  mutate(behavior = behavior |>
+           str_remove("prop_") |>
+           str_replace_all("_", " ") |>
+           str_to_title()) |>
+  ggplot(aes(x = density_bin, y = proportion, fill = behavior)) +
+  geom_boxplot(alpha = 0.7, outliers=FALSE) +
+  geom_jitter(alpha=0.3, width = 0.3)+
+  scale_y_continuous(labels = scales::label_percent()) +
+  facet_wrap(~behavior, ncol = 3, scales = "free") +
+  labs(x = "Squirrel observations per hectare",
+       y = "Percentage exhibiting behavior",
+       title = "Frequency of Squirrel Behaviors Relative to Squirrel Concentration") +
+  theme_tufte() +
+  theme(legend.position = "none",
+        axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+There was no significant difference observed in the percentage of squirrels in a given hectare exhibiting a behavior and the density of squirrels in that hectare (@fig-boxplot). This is primarily driven by the hectares where 0% of squirrels were observed exhibiting a behavior. So, while I can see a trend in kuks and quaas decreasing with increasing squirrel density, the infrequency of this behavior makes it difficult to say anything substantive about this trend. Chasing and foraging behavior also seem to increase at higher squirrel densities, while approaches decrease, but again these are not significant differences due to the spread of the data across each behavior category.
+
+# Discussion
+
+The secret to the success of the eastern Gray Squirrel in human-modified environments appears to be the lack of behavioral alteration due to the presence of human infrastructure, the presence of other squirrels, and even, to a large extent, tree cover (@fig-density). Squirrels appear to have relatively strong habitat preferences and tend to be found moderately close to roads and buildings with a preference for heavier tree cover. However the frequency of behaviors they exhibit across these gradients vary very little. Squirrel density also tended to be low with the majority of hectare grid cells with less than 20 squirrels observed (@fig-sq_density). Regardless of squirrel density the frequency a behavior was observed remained largely unchanged (@fig-boxplot). 
+
+Squirrels tended to be found relatively close to roads and buildings and in areas with substantial tree cover (@fig-density). Interestingly, the distribution of squirrels relative to tree cover appears to differ from the findings of @engel2020, who found that squirrel abundance was negatively associated with tree canopy cover across a range of urban habitats in St. Louis. However, there is a difference in the spatial scale of these two studies. While eastern gray squirrels may benefit from human development on a larger spatial scale, they may still favor certain features of their native woodland habitat on a smaller spatial scale, such as within a single park. One limitation of our analysis of squirrel distribution is that we did not account for the relative availability of different environmental conditions within the park. Are squirrels found near roads because that is there preference or because there are few places within the park that are more than 200 meters from a road?
+
+Two interesting exceptions to the general pattern of behavioral indifference were the vocalizations known as kuks and quaas. Kuks were more frequently observed in areas with intermediate tree cover and at intermediate distances from roads, while quaas were more frequently observed in areas with low tree cover and at intermediate distances from both roads and buildings (@fig-density). Both of these vocalizations are used by eastern gray squirrels in response to potential threats. Perhaps what allows squirrels to successfully occupy human-modified environments is not necessarily an indifference to humans, but rather an ability to distinguish between human activity that poses a threat and human activity that does not. In an experimental study of eastern gray squirrels in Manhattan, @bateman2014 found that squirrels were largely indifferent to pedestrians who remained on footpaths and did not look directly at them. However, squirrels were much more likely to flee when pedestrians deviated from footpaths and directed their attention toward them. This may help explain why the proximity of squirrels to human infrastructure appears to have relatively little impact on most squirrel behaviors. It would be interesting to know whether the differences we see in the frequency of alarm calls are related to differences in the nature of human activity in different areas of the park. Unfortunately, given how infrequently these vocalizations were observed during the Squirrel Census (@fig-behaviorfreq), it is difficult to draw strong conclusions about these patterns.
+
+Somewhat surprisingly, we also saw very little change in squirrel behavior with increasing concentrations of squirrels (@fig-boxplot). One might expect increased competition for food or more frequent interactions between squirrels in areas where there are more squirrels. While we do see a slight increase in the frequency of chasing and foraging at higher squirrel concentrations, there is considerable variability in the frequency of these behaviors among hectares with similar concentrations of squirrels. Interestingly, both kuks and quaas appear to decrease in frequency with increasing squirrel concentration. Perhaps individual squirrels are less concerned about potential threats in the presence of other squirrels. However, one of the challenges of interpreting these results is that the number of squirrels observed within a hectare over the course of two surveys does not necessarily tell us how many squirrels were present at any given time or how frequently they encountered one another.
+
+There are other ways in which squirrels may respond to differences in their surroundings that are not accounted for by this study. While we know whether a squirrel was observed exhibiting a particular behavior, we do not know how much time the squirrel spent engaged in that behavior. For example, squirrels near roads may be just as likely to be observed foraging as squirrels farther from roads, but they may more frequently interrupt their foraging to monitor their surroundings. Furthermore, while we know how close each squirrel was to human infrastructure, we know very little about the amount of human activity in the vicinity of each squirrel. A squirrel next to a rarely used footpath may have a very different experience from a squirrel next to a heavily trafficked road. It would be interesting to examine squirrel behavior in relation to the amount and nature of human activity rather than simply the presence of human infrastructure.
+
+One of the challenges of studying animal behavior is that the presence of an observer may alter the behavior of the animal being observed. Given the findings of @bateman2014, that squirrel behavior changed in response to unusual human behavior, it is worth considering how the squirrels responded to the volunteers conducting the Squirrel Census. Unlike pedestrians simply passing through the park, the volunteers were actively seeking out squirrels and directing their attention toward them. The behaviors recorded during the Squirrel Census may therefore have been influenced by the very process of observing them.
+
+An interesting extension of this study would be to conduct paired surveys of squirrel behavior using both human observers and wildlife cameras. By surveying the same locations using both methods under comparable conditions, it would be possible to examine whether the frequency of different squirrel behaviors varies with the method of observation. Are certain behaviors over represented or underrepresented when squirrels are observed directly by humans? Does the magnitude of this difference vary with the physical environment in which the squirrels are observed? Such a study could help establish the extent to which direct human observation influences our understanding of squirrel behavior in urban environments.
+
+It could also be informative to consider squirrel behaviors less individually and more holistically. While the frequency of individual behaviors appears to vary little across environmental gradients, it is possible that more subtle changes in suites of behaviors are occurring that are not apparent when we examine each behavior independently. The frequency of each behavior within a hectare could be used in a non-metric multidimensional scaling (NMDS) analysis to examine similarities in squirrel behavior across different areas of the park. Environmental variables could then be fitted to the resulting ordination using `envfit()` to examine whether these more complex patterns of behavior vary with proximity to roads and buildings, tree cover, or the concentration of other squirrels. All we can say at this point is that squirrels appear to give no fucks.
+
+# Acknowledgements
+
+A very special thanks to the students in Intro to Data Science in the Fall of 2026. It has been an absolute joy working with you this semester. Thank you for your curiosity, your enthusiasm, and your willingness to work through the challenges of data science alongside me, including the seemingly endless analysis of squirrels.
+
+ChatGPT was used to assist with coding, formatting, and some of the writing where I was more interested in getting the project done than in practicing skills I already possess. You are encouraged not to do this. 
+
+# References
+::: {#refs}
+:::
+
+

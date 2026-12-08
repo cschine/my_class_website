@@ -101,6 +101,12 @@ website:
 
           - text: "Continued Investigation (continued)"
             href: courses/STAT118/final_project/ready/Squirrel_analysis_continued_final_figs.qmd
+            
+          - text: "State of the Squirrels: A Study in Indifference"
+            href: courses/STAT118/final_project/ready/Squirrel_analysis_final_project.qmd
+            
+          - text: "Final Project Rubric"
+            href: courses/STAT118/final_project/ready/Final_Project_Rubric.qmd
 
 format:
   html:
